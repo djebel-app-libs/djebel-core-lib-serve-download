@@ -211,10 +211,74 @@ class Dj_App_Core_Lib_Serve_Download
         } elseif ((!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] != 'off')
             || (!empty($_SERVER['SERVER_PORT']) && $_SERVER['SERVER_PORT'] == 443)
         ) {
-            header('Cache-Control: private, maxage=3600');
+            header('Cache-Control: private, max-age=3600');
             header('Pragma: private');
         } else {
             header('Pragma: public');
+        }
+
+        // --- Conditional requests: ETag / Last-Modified -> 304 --------------------
+        // A weak validator built from mtime + size (or a caller-supplied ETag, e.g. a
+        // content hash) lets a client that already holds the current bytes revalidate
+        // cheaply. A match short-circuits to 304 HERE — before any body and before the
+        // file_served action — so a revalidation is never miscounted as a fresh download.
+        $etag = empty($params['etag']) ? '' : $params['etag'];
+        $last_modified = 0;
+
+        // A real file has an mtime + size for a default validator; an in-memory buffer
+        // has neither a path nor an mtime, so only an explicit ETag applies there.
+        if (empty($buffer) && is_file($file)) {
+            $last_modified = filemtime($file);
+
+            if (empty($etag)) {
+                $etag = 'W/"' . $last_modified . '-' . $file_size . '"';
+            }
+        }
+
+        if (!empty($etag)) {
+            header('ETag: ' . $etag);
+        }
+
+        if (!empty($last_modified)) {
+            header('Last-Modified: ' . gmdate('D, d M Y H:i:s', $last_modified) . ' GMT');
+        }
+
+        $is_not_modified = false;
+        $if_none_match = empty($_SERVER['HTTP_IF_NONE_MATCH']) ? '' : $_SERVER['HTTP_IF_NONE_MATCH'];
+
+        if (!empty($if_none_match)) {
+            // If-None-Match present -> it alone decides (RFC 7232); If-Modified-Since ignored.
+            $is_not_modified = !empty($etag) && $this->etagMatches($if_none_match, $etag);
+        } else {
+            $if_modified_since = empty($_SERVER['HTTP_IF_MODIFIED_SINCE']) ? '' : $_SERVER['HTTP_IF_MODIFIED_SINCE'];
+
+            if (!empty($if_modified_since) && !empty($last_modified)) {
+                $modified_since = strtotime($if_modified_since);
+                $is_not_modified = !empty($modified_since) && $last_modified <= $modified_since;
+            }
+        }
+
+        if ($is_not_modified) {
+            http_response_code(304);
+
+            $res_obj->status(true);
+            $res_obj->code('app.lib.serve_download.not_modified');
+
+            // A 304 sends no body, but the request still reached the server. Fire the
+            // not_modified action — a distinct event from a completed download.
+            $not_modified_ctx = [
+                'file' => $file,
+                'file_size' => $file_size,
+                'etag' => $etag,
+            ];
+
+            Dj_App_Hooks::doAction('app.core.lib.serve_download.action.not_modified', $not_modified_ctx);
+
+            if (!empty($params['exit'])) {
+                Dj_App::exit();
+            }
+
+            return $res_obj;
         }
 
         $mime_type = empty($params['mime_type']) ? '' : $params['mime_type'];
@@ -378,6 +442,55 @@ class Dj_App_Core_Lib_Serve_Download
         $stream_res = $this->streamFileRange($stream_params);
 
         return $stream_res;
+    }
+
+    /**
+     * True when an If-None-Match header covers the current ETag. '*' matches any
+     * existing representation; otherwise the header is a comma-separated list and a
+     * WEAK comparison is used (the optional 'W/' prefix is ignored on both sides),
+     * which is what a GET revalidation calls for.
+     * @param string $header raw If-None-Match value
+     * @param string $etag current ETag (e.g. W/"123-456" or "sha...")
+     * @return bool
+     */
+    public function etagMatches($header, $etag)
+    {
+        $header = Dj_App_String_Util::trim($header);
+
+        if ($header == '*') {
+            return true;
+        }
+
+        $etag_bare = $this->stripWeakPrefix($etag);
+        $candidates = explode(',', $header);
+
+        foreach ($candidates as $candidate) {
+            $candidate_bare = $this->stripWeakPrefix($candidate);
+
+            if (!empty($candidate_bare) && $candidate_bare == $etag_bare) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Drops a leading weak-validator 'W/' plus surrounding whitespace so that W/"x"
+     * and "x" compare equal.
+     * @param string $etag
+     * @return string
+     */
+    private function stripWeakPrefix($etag)
+    {
+        $etag = Dj_App_String_Util::trim($etag);
+
+        if (stripos($etag, 'W/') === 0) {
+            $etag = substr($etag, 2);
+            $etag = Dj_App_String_Util::trim($etag);
+        }
+
+        return $etag;
     }
 
     /**

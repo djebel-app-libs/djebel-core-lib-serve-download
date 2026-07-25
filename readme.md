@@ -91,6 +91,7 @@ Writes the download response.
 | `buffer` | no | — | Serve this string instead of reading `$file`. |
 | `mime_type` | no | from the extension | Override the `Content-Type`. |
 | `cache_control` | no | varies with HTTPS | Full `Cache-Control` value; overrides the default pair. |
+| `etag` | no | weak `W/"<mtime>-<size>"` | ETag validator; pass a content hash for a stable one (survives file re-checkouts). |
 | `exit` | no | — | End the request once the body is written. |
 
 Answers a `Dj_App_Result`. Nothing at all is written when the file is unreadable, so a
@@ -98,8 +99,8 @@ caller can still choose its own 404 after an error.
 
 Headers sent: `Content-Type`, `Content-Disposition` (RFC 6266, with the percent-encoded
 `filename*` form), `Content-Length`, `Accept-Ranges`, `Content-Description`,
-`Content-Transfer-Encoding`, `Expires`, and a `Cache-Control`/`Pragma` pair that varies
-with HTTPS.
+`Content-Transfer-Encoding`, `Expires`, `ETag`, `Last-Modified`, and a
+`Cache-Control`/`Pragma` pair that varies with HTTPS.
 
 ### `parseRange($params = [])`
 
@@ -107,6 +108,13 @@ Parses the request's `Range` header against a known size. Takes `file_size`; ans
 array of `has_range`, `is_valid`, `is_unsatisfiable`, `start`, `end`, `length`.
 
 Called for you by `serveFile()` — useful directly only when writing a response by hand.
+
+### `etagMatches($header, $etag)`
+
+Tests an `If-None-Match` header against an ETag using a WEAK comparison — `*` matches any
+representation, the `W/` prefix is ignored on both sides, and a comma-separated list
+matches on any member. Called for you by `serveFile()`; public so the conditional logic is
+unit-testable.
 
 ### `getMimeType($file_name)`
 
@@ -131,6 +139,23 @@ resumes rather than restarting.
 
 A 416 is a finished response: with `exit` set the request ends there, so a caller's error
 branch cannot overwrite the status with its own 404.
+
+## Conditional requests (ETag / 304)
+
+Every response carries an `ETag` and `Last-Modified`. The default validator is built from
+the file's mtime + size; pass an `etag` param to override it with a content hash (stable
+across file re-checkouts). A revalidating client short-circuits to `304 Not Modified` — no
+body — when its validator still matches:
+
+| Request header | Matches? | Response |
+|---|---|---|
+| `If-None-Match: <etag>` | yes (`*`, exact, or a weak-compared list member) | `304`, no body, code `app.lib.serve_download.not_modified` |
+| `If-Modified-Since: <http-date>` | file not modified since that date | `304`, no body |
+| (either) | no | normal `200` / `206` |
+
+`If-None-Match` takes precedence over `If-Modified-Since` (RFC 7232). The 304 is a finished
+response (with `exit` set the request ends there), and it fires `action.not_modified` — NOT
+`file_served` — so a listener can record a revalidation distinctly from a full download.
 
 ## Streaming
 
@@ -157,10 +182,12 @@ multi-hundred-MB file in memory.
 |---|---|---|
 | `app.core.lib.serve_download.action.pre_serve` | before ANY header/body output | `file`, `file_size`, `params` |
 | `app.core.lib.serve_download.action.file_served` | after the body is FULLY written (200/206; never on 416 or errors) | `file`, `file_size`, `download_file_name`, `mime_type`, `range` |
+| `app.core.lib.serve_download.action.not_modified` | on a `304` (a conditional request matched; no body sent) | `file`, `file_size`, `etag` |
 
 Download tracking belongs on `file_served` — the `range` context is the SAME parse the
 response was built from, so a listener can skip resumed requests without re-reading the
-`Range` header.
+`Range` header. To count revalidations too, listen on `not_modified` (a 304 sends no body,
+but the request still reached the server).
 
 No hooks are registered — this only applies filters and fires actions, so a consumer can
 adjust or observe the response without the lib knowing about it.
