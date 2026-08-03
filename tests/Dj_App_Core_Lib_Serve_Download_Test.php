@@ -101,7 +101,7 @@ class Dj_App_Core_Lib_Serve_Download_Test extends TestCase
             $body = ob_get_clean();
 
             $this->assertTrue($serve_res->isSuccess());
-            $this->assertStringContainsString('NOT_MODIFIED', $serve_res->code());
+            $this->assertStringContainsString('not_modified', $serve_res->code());
             $this->assertEmpty($body, 'A 304 sends no body');
             $this->assertNotNull(self::$not_modified_ctx, 'The not_modified action must fire so a revalidation is counted');
             $this->assertSame($tmp_file, self::$not_modified_ctx['file']);
