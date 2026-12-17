@@ -243,22 +243,14 @@ class Dj_App_Core_Lib_Serve_Download
             header('Last-Modified: ' . gmdate('D, d M Y H:i:s', $last_modified) . ' GMT');
         }
 
-        $is_not_modified = false;
-        $if_none_match = empty($_SERVER['HTTP_IF_NONE_MATCH']) ? '' : $_SERVER['HTTP_IF_NONE_MATCH'];
+        $copy_params = [
+            'etag' => $etag,
+            'last_modified' => $last_modified,
+        ];
 
-        if (!empty($if_none_match)) {
-            // If-None-Match present -> it alone decides (RFC 7232); If-Modified-Since ignored.
-            $is_not_modified = !empty($etag) && $this->etagMatches($if_none_match, $etag);
-        } else {
-            $if_modified_since = empty($_SERVER['HTTP_IF_MODIFIED_SINCE']) ? '' : $_SERVER['HTTP_IF_MODIFIED_SINCE'];
+        $req_obj = Dj_App_Request::getInstance();
 
-            if (!empty($if_modified_since) && !empty($last_modified)) {
-                $modified_since = strtotime($if_modified_since);
-                $is_not_modified = !empty($modified_since) && $last_modified <= $modified_since;
-            }
-        }
-
-        if ($is_not_modified) {
+        if ($req_obj->isClientCopyCurrent($copy_params)) {
             http_response_code(304);
 
             $res_obj->status(true);
@@ -442,55 +434,6 @@ class Dj_App_Core_Lib_Serve_Download
         $stream_res = $this->streamFileRange($stream_params);
 
         return $stream_res;
-    }
-
-    /**
-     * True when an If-None-Match header covers the current ETag. '*' matches any
-     * existing representation; otherwise the header is a comma-separated list and a
-     * WEAK comparison is used (the optional 'W/' prefix is ignored on both sides),
-     * which is what a GET revalidation calls for.
-     * @param string $header raw If-None-Match value
-     * @param string $etag current ETag (e.g. W/"123-456" or "sha...")
-     * @return bool
-     */
-    public function etagMatches($header, $etag)
-    {
-        $header = Dj_App_String_Util::trim($header);
-
-        if ($header == '*') {
-            return true;
-        }
-
-        $etag_bare = $this->stripWeakPrefix($etag);
-        $candidates = explode(',', $header);
-
-        foreach ($candidates as $candidate) {
-            $candidate_bare = $this->stripWeakPrefix($candidate);
-
-            if (!empty($candidate_bare) && $candidate_bare == $etag_bare) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * Drops a leading weak-validator 'W/' plus surrounding whitespace so that W/"x"
-     * and "x" compare equal.
-     * @param string $etag
-     * @return string
-     */
-    private function stripWeakPrefix($etag)
-    {
-        $etag = Dj_App_String_Util::trim($etag);
-
-        if (stripos($etag, 'W/') === 0) {
-            $etag = substr($etag, 2);
-            $etag = Dj_App_String_Util::trim($etag);
-        }
-
-        return $etag;
     }
 
     /**

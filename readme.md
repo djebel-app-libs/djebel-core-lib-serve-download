@@ -8,7 +8,7 @@ This does **not** fetch remote files — it only writes an HTTP response for a f
 on disk.
 
 Class: `Dj_App_Core_Lib_Serve_Download` · lib id: `djebel-core-lib-serve-download` ·
-min PHP: 5.6
+min PHP: 5.6 · needs a djebel-app whose `Dj_App_Request` has `isClientCopyCurrent()`
 
 ## Install
 
@@ -108,13 +108,6 @@ Parses the request's `Range` header against a known size. Takes `file_size`; ans
 array of `has_range`, `is_valid`, `is_unsatisfiable`, `start`, `end`, `length`.
 
 Called for you by `serveFile()` — useful directly only when writing a response by hand.
-
-### `etagMatches($header, $etag)`
-
-Tests an `If-None-Match` header against an ETag using a WEAK comparison — `*` matches any
-representation, the `W/` prefix is ignored on both sides, and a comma-separated list
-matches on any member. Called for you by `serveFile()`; public so the conditional logic is
-unit-testable.
 
 ### `getMimeType($file_name)`
 
