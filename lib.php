@@ -1,10 +1,10 @@
 <?php
 /*
-lib_id: djebel-core-lib-serve-download
-lib_name: Djebel Core Serve Download
-version: 1.0.0
-description: SERVER-SIDE: hands a local file to the browser as a download — resumable byte ranges, traversal-safe resolution, streaming fallbacks. Does not fetch remote files. Lazily loaded, shared by any plugin that serves a file.
-min_php_ver: 5.6
+dj_lib_id: djebel-core-lib-serve-download
+dj_lib_name: Djebel Core Serve Download
+dj_version: 1.0.0
+dj_description: SERVER-SIDE: hands a local file to the browser as a download — resumable byte ranges, traversal-safe resolution, streaming fallbacks. Does not fetch remote files. Lazily loaded, shared by any plugin that serves a file.
+dj_min_php_ver: 5.6
 */
 
 // Not a plugin — it registers no hooks. It DOES apply filters (mime type, headers) so a consumer
